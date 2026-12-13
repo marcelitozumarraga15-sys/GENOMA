@@ -35,24 +35,17 @@ MAPA_GENES = {
     ("chr11", "108093000"): "ATM",
 }
 
-# --- 3. FUNCIÓN PARA CONSULTAR CLINVAR (Interpretación ACMG) ---
+# --- 3. FUNCIÓN PARA CONSULTAR CLINVAR (Robusta y en Español) ---
 def consultar_variante_acmg(cromosoma, posicion, ref, alt):
-    """
-    Busca una variante específica y devuelve su clasificación clínica.
-    """
     crom = cromosoma.replace("chr", "")
     
-    # Estrategia 1: Intentar buscar por posición exacta (funciona a veces)
-    # Estrategia 2: Si falla, buscar por gen y filtrar (más robusta pero más lenta)
-    
-    # Para este prototipo, haremos una búsqueda por posición intentando obtener el rsID
     url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "clinvar",
         "term": f"{crom}[chr] AND {posicion}[chrpos]",
         "retmode": "json",
         "tool": "NovarcelGenoma",
-        "email": "marcelozumarraga@ejemplo.com"
+        "email": "tu_correo@real.com"  # <-- PON TU CORREO REAL AQUÍ
     }
     
     try:
@@ -61,37 +54,39 @@ def consultar_variante_acmg(cromosoma, posicion, ref, alt):
         count = int(data['esearchresult']['count'])
         
         if count == 0:
-            return "No reportada en ClinVar", "Sin clasificación", 0
+            return "No reportada", "Sin datos", 0
             
-        # Si hay resultados, obtener el primer ID para consultar su resumen
         ids = data['esearchresult']['idlist']
         if ids:
             variant_id = ids[0]
-            # Consultar el resumen (esummary) para obtener la clasificación clínica
             summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
             summary_params = {
-                "db": "clinvar",
-                "id": variant_id,
-                "retmode": "json",
-                "tool": "NovarcelGenoma",
-                "email": "marcelozumarraga@ejemplo.com"
+                "db": "clinvar", "id": variant_id, "retmode": "json",
+                "tool": "NovarcelGenoma", "email": "tu_correo@real.com"
             }
             sr = requests.get(summary_url, params=summary_params, timeout=10)
             sdata = sr.json()
             
-            # Extraer la clasificación (la estructura JSON de ClinVar es compleja)
             try:
                 result = sdata['result'][variant_id]
                 germline = result.get('germline_classification', {})
-                classification = germline.get('description', 'Sin clasificación')
-                review_status = germline.get('review_status', '')
-                return classification, review_status, count
+                description = germline.get('description', '')
+                
+                # Traducimos y limpiamos la respuesta
+                if "no classification" in description.lower() or description == "":
+                    return "Sin clasificación clínica", "Sin revisión", count
+                elif "pathogenic" in description.lower():
+                    return "Patogénica", germline.get('review_status', ''), count
+                elif "benign" in description.lower():
+                    return "Benigna", germline.get('review_status', ''), count
+                elif "uncertain" in description.lower():
+                    return "Significado incierto", germline.get('review_status', ''), count
+                else:
+                    return description, germline.get('review_status', ''), count
             except:
-                return "Error al leer", "Desconocido", count
-        return "Sin clasificación", "Desconocido", count
-        
-    except Exception as e:
-        return f"Error: {str(e)[:20]}", "Error de red", 0
+                return "Error de lectura", "Desconocido", count
+    except:
+        return "Error de red", "Desconocido", 0
 
 # --- 4. GENERADOR DE PDF ---
 def generar_reporte_pdf(df, nombre_archivo="reporte_novarcel.pdf"):
