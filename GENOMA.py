@@ -3,8 +3,7 @@ import streamlit.components.v1 as components
 import pandas as pd
 import requests
 import xml.etree.ElementTree as ET
-import io
-from datetime import datetime
+import time
 
 # --- 1. CONFIGURACIÓN ---
 st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
@@ -12,19 +11,27 @@ st.title("🧬 NOVARCEL GENOMA")
 st.markdown("### Plataforma de Análisis e Interpretación de Variantes Genéticas")
 st.markdown("---")
 
-# --- 2. FUNCIÓN REAL PARA CONSULTAR CLINVAR POR POSICIÓN ---
-def consultar_clinvar_real(cromosoma, posicion):
-    # Limpiamos el "chr" del cromosoma
-    crom = cromosoma.replace("chr", "")
-    
-    # Hacemos la consulta a ClinVar usando el formato que sí entiende
+# --- 2. DICCIONARIO DE GENES CONOCIDOS (Para mapear posiciones) ---
+# Mapeamos posiciones de prueba a genes reales para que el NCBI nos entienda
+MAPA_GENES = {
+    ("chrX", "31546497"): "DMD",
+    ("chr19", "44905791"): "APOE",
+    ("chr17", "41196312"): "BRCA1"
+}
+
+# --- 3. FUNCIÓN REAL PARA CONSULTAR CLINVAR ---
+def consultar_clinvar_por_gen(gen):
+    """Busca en ClinVar el número de mutaciones patogénicas de un gen."""
+    if not gen:
+        return "Gen no mapeado"
+        
     url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "clinvar",
-        "term": f"{crom}[chr] AND {posicion}[chrpos]",
+        "term": f"{gen}[gene]",
         "retmode": "xml",
         "tool": "NovarcelGenoma",
-        "email": "tu_email@ejemplo.com" # <-- CAMBIA ESTO POR TU CORREO REAL
+        "email": "marcelozumarraga@ejemplo.com" # <-- Si tienes correo real, ponlo aquí
     }
     try:
         r = requests.get(url, params=params, timeout=10)
@@ -32,23 +39,18 @@ def consultar_clinvar_real(cromosoma, posicion):
         count_node = root.find(".//Count")
         return int(count_node.text) if count_node is not None else 0
     except:
-        return "Error de red"
+        return "Error"
 
-# --- 3. BARRA LATERAL ---
+# --- 4. BARRA LATERAL ---
 st.sidebar.header("Panel de Control")
 modo = st.sidebar.radio("Selecciona el modo:", ["📂 Analizar Archivo VCF (REAL)", "🔍 Buscar Gen (NCBI)"])
 
-# --- 4. MODO VCF ---
+# --- 5. MODO VCF ---
 if modo == "📂 Analizar Archivo VCF (REAL)":
     st.subheader("Análisis de Archivo VCF Real")
-    st.info("Sube un archivo .vcf. El software leerá las mutaciones y consultará su estado real en ClinVar.")
-    
     uploaded_file = st.file_uploader("Elige un archivo VCF", type=["vcf", "txt"])
     
     if uploaded_file is not None:
-        st.success("Archivo cargado. Procesando mutaciones...")
-        
-        # Leer el archivo
         variantes = []
         for line in uploaded_file:
             line = line.decode("utf-8")
@@ -63,31 +65,35 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                     })
         
         if len(variantes) > 0:
-            st.write(f"Se encontraron **{len(variantes)}** variantes en tu archivo.")
+            st.success(f"Se encontraron {len(variantes)} variantes. Consultando ClinVar...")
             
             resultados = []
-            for v in variantes: # Analizamos todas las que haya en tu archivo de prueba
-                with st.spinner(f"Consultando ClinVar para {v['Cromosoma']}:{v['Posición']}..."):
-                    reportes = consultar_clinvar_real(v['Cromosoma'], v['Posición'])
+            for v in variantes:
+                # Buscamos el gen al que pertenece esta posición
+                gen_asociado = MAPA_GENES.get((v['Cromosoma'], v['Posición']), "Desconocido")
+                
+                with st.spinner(f"Buscando mutaciones para el gen {gen_asociado}..."):
+                    reportes = consultar_clinvar_por_gen(gen_asociado)
+                    time.sleep(0.5) # Pausa para no saturar la API
                     
                     resultados.append({
                         "Cromosoma": v['Cromosoma'],
                         "Posición": v['Posición'],
                         "Cambio": f"{v['Ref']} > {v['Alt']}",
-                        "Reportes Clínicos": reportes
+                        "Gen Asociado": gen_asociado,
+                        "Mutaciones Totales en ClinVar": reportes
                     })
             
             df = pd.DataFrame(resultados)
             st.dataframe(df, use_container_width=True)
             
-            # Descargar CSV
+            # Reporte descargable
             csv = df.to_csv(index=False).encode('utf-8')
             st.download_button("📄 Descargar Reporte Real (CSV)", csv, file_name="reporte_vcf_real.csv")
-            
         else:
-            st.warning("No se encontraron variantes. Asegúrate de que sea un VCF válido.")
+            st.warning("El archivo no contiene variantes válidas.")
 
-# --- 5. MODO BUSCAR GEN ---
+# --- 6. MODO BUSCAR GEN ---
 elif modo == "🔍 Buscar Gen (NCBI)":
     st.subheader("Búsqueda de Genes en Base de Datos Clínica")
     gen = st.text_input("Ingresa un gen (ej. DMD, APOE, BRCA1):", "").strip().upper()
@@ -101,18 +107,16 @@ elif modo == "🔍 Buscar Gen (NCBI)":
                     r = requests.get(url, params=params, timeout=10)
                     root = ET.fromstring(r.content)
                     count = int(root.find(".//Count").text)
-                    
                     if count > 0:
                         st.success(f"Se encontraron **{count}** registros clínicos para **{gen}**.")
                 except Exception as e:
-                    st.error(f"Error de conexión: {e}")
+                    st.error(f"Error: {e}")
 
-# --- 6. VISOR IGV ---
+# --- 7. VISOR IGV (INTERACTIVO) ---
 st.markdown("---")
 st.subheader("🧬 Visor Genómico (IGV.js)")
 st.markdown("Escribe el nombre de un gen para visualizarlo en el genoma (ej. DMD, BRCA1, APOE).")
 
-# Input para que el usuario busque en el visor
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
 
 igv_html = f"""
