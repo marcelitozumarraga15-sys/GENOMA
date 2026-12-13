@@ -133,7 +133,6 @@ def generar_reporte_pdf(df, nombre_archivo="reporte_novarcel.pdf"):
             data_row.cell(str(row.get("Posición", "")))
             data_row.cell(str(row.get("Cambio", "")))
             data_row.cell(str(row.get("Gen", "")))
-            # Acortar clasificación si es muy larga
             clasif = str(row.get("Clasificación", ""))
             if len(clasif) > 30:
                 clasif = clasif[:27] + "..."
@@ -144,8 +143,8 @@ def generar_reporte_pdf(df, nombre_archivo="reporte_novarcel.pdf"):
     pdf.set_font("helvetica", "I", 8)
     pdf.cell(0, 10, "Este reporte es un prototipo generado por NOVARCEL GENOMA. No reemplaza el diagnóstico médico profesional.", align="C")
     
-    # Devolver como bytes
-    return pdf.output()
+    # Devolver como bytes (ESTA ES LA CORRECCIÓN)
+    return bytes(pdf.output())
 
 # --- 5. BARRA LATERAL ---
 st.sidebar.header("Panel de Control")
