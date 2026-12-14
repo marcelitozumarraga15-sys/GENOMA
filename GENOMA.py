@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 
 # --- 1. CONFIGURACIÓN ---
-st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
+st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="", layout="wide")
 st.title(" NOVARCEL GENOMA")
 st.markdown("### Plataforma de Análisis e Interpretación de Variantes Genéticas")
 st.markdown("---")
