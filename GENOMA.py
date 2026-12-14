@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 
 # --- 1. CONFIGURACIÓN ---
-st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="", layout="wide")
+st.set_page_config(page_title="GENOMA", page_icon="", layout="wide")
 st.title(" NOVARCEL GENOMA")
 st.markdown("### Plataforma de Análisis e Interpretación de Variantes Genéticas")
 st.markdown("---")
@@ -240,7 +240,7 @@ elif modo == "🔍 Buscar Gen (NCBI)":
 
 # --- 8. VISOR IGV (INTERACTIVO) ---
 st.markdown("---")
-st.subheader("🧬 Visor Genómico (IGV.js)")
+st.subheader("Visor Genómico (IGV.js)")
 st.markdown("Escribe el nombre de un gen para visualizarlo en el genoma (ej. DMD, BRCA1, APOE).")
 
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
@@ -262,4 +262,4 @@ igv_html = f"""
 components.html(igv_html, height=450)
 
 st.markdown("---")
-st.caption("Creado por Marcelo Zumarraga - Ecuador")
+st.caption("Marcelo Zumarraga - Ecuador")
