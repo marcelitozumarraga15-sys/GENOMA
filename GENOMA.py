@@ -13,7 +13,7 @@ import pytz
 # --- 1. CONFIGURACIÓN ---
 st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
 st.title("ANALISIS DE GENOMA")
-st.markdown("### Herramienta De Tamizaje Para Variantes Fundadoras y Recurrentes en Ecuador")
+st.markdown("### Herramienta De Tamizaje Para Variantes Fundadoras y Recurrentes En El Ecuador")
 st.warning("No sustituye el diagnóstico médico profesional.")
 st.markdown("---")
 
