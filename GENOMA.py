@@ -12,9 +12,9 @@ import pytz
 
 # --- 1. CONFIGURACIÓN ---
 st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
-st.title("🧬 NOVARCEL GENOMA")
+st.title("ANALISIS DE GENOMA")
 st.markdown("### Herramienta de Priorización de Variantes Fundadoras/Recurrentes en Ecuador")
-st.warning("⚠️ Herramienta con fines educativos y de investigación. No sustituye el diagnóstico médico profesional.")
+st.warning("No sustituye el diagnóstico médico profesional.")
 st.markdown("---")
 
 # --- 2. BASE DE VARIANTES PRIORITARIAS ECUATORIANAS ---
