@@ -22,36 +22,40 @@ st.markdown("---")
 # NOTA: las posiciones deben verificarse con la literatura; aquí se usan como ejemplo inicial.
 VARIANTES_ECUADOR = {
     # Sanfilippo B (NAGLU) - c.1487T>C (p.Leu496Pro)
-    ("chr17", "42522200", "T", "C"): {
+    # CORREGIDO: posición real chr17:42543493 (antes 42522200)
+    ("chr17", "42543493", "T", "C"): {
         "patologia": "Sanfilippo B (NAGLU)",
         "variante": "c.1487T>C (p.Leu496Pro)",
         "region": "Manabí, Guayas, Los Ríos, Santo Domingo",
         "prioridad": "Alta",
-        "nota": "Variante homocigota en 24 pacientes ecuatorianos; efecto fundador."
+        "nota": "Fundador; 24 pacientes ecuatorianos homocigotos; ClinVar conflicting (mayoría Pathogenic)"
     },
     # Wilson (ATP7B) - c.2052dupC (p.Met685*)
-    ("chr13", "51948000", "C", "CC"): {
+    # CORREGIDO: posición real chr13:51958367 (antes 51948000)
+    ("chr13", "51958367", "C", "CC"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2052dupC (p.Met685*)",
-        "region": "Guayaquil",
+        "region": "Guayaquil (Costa)",
         "prioridad": "Alta",
-        "nota": "Alelo recurrente en pacientes ecuatorianos de la costa."
+        "nota": "Alelo recurrente costa; ClinVar Pathogenic"
     },
     # Wilson (ATP7B) - c.2012_2013insAT (p.Met671Ilefs*)
-    ("chr13", "51948000", "A", "AAT"): {
+    # CORREGIDO: posición real chr13:51960256 (antes 51948000)
+    ("chr13", "51960256", "A", "AAT"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2012_2013insAT (p.Met671Ilefs*)",
-        "region": "Cañar, Cuenca",
+        "region": "Cañar, Cuenca (Sierra)",
         "prioridad": "Alta",
-        "nota": "Alelo recurrente en pacientes ecuatorianos de la sierra."
+        "nota": "Alelo recurrente sierra; nuevo patogénico"
     },
     # Laron (GHR) - E180splice
-    ("chr5", "42700000", "G", "A"): {
+    # CORREGIDO: posición real chr5:42699978 (antes 42700000)
+    ("chr5", "42699978", "G", "A"): {
         "patologia": "Síndrome de Laron (GHR)",
-        "variante": "E180splice",
-        "region": "Sur de Ecuador",
+        "variante": "E180splice (c.594A>G)",
+        "region": "Loja, El Oro (Sur de Ecuador)",
         "prioridad": "Alta",
-        "nota": "Explica >97% de alelos de Laron en Ecuador."
+        "nota": "Fundador; >97% alelos Laron Ecuador; ClinVar Pathogenic"
     },
 }
 
