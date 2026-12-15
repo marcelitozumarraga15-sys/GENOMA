@@ -8,71 +8,108 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 import io
 from datetime import datetime
+import pytz
 
 # --- 1. CONFIGURACIÓN ---
-st.set_page_config(page_title="GENOMA", page_icon="", layout="wide")
-st.title(" NOVARCEL GENOMA")
-st.markdown("### Plataforma de Análisis e Interpretación de Variantes Genéticas")
+st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
+st.title("🧬 NOVARCEL GENOMA")
+st.markdown("### Herramienta de Priorización de Variantes Fundadoras/Recurrentes en Ecuador")
+st.warning("⚠️ Herramienta con fines educativos y de investigación. No sustituye el diagnóstico médico profesional.")
 st.markdown("---")
 
-# --- 2. MAPA DE GENES (Híbrido para velocidad) ---
-# Para hacerlo universal de verdad, se necesitaría descargar un GFF.
-# Mantenemos un mapa ampliado para que el software sea rápido y funcional.
-MAPA_GENES = {
-    ("chrX", "31546497"): "DMD",
-    ("chr19", "44905791"): "APOE",
-    ("chr17", "41196312"): "BRCA1",
-    ("chr7", "117559590"): "CFTR",
-    ("chr13", "32315474"): "BRCA2",
-    ("chr12", "111803962"): "ALDH2",
-    ("chr1", "11856378"): "MTHFR",
-    ("chr9", "21967751"): "CDKN2A",
-    ("chr10", "89623195"): "PTEN",
-    ("chr5", "112175000"): "APC",
-    ("chr2", "48010300"): "MSH2",
-    ("chr3", "37034800"): "MLH1",
-    ("chr16", "23600000"): "PALB2",
-    ("chr11", "108093000"): "ATM",
+# --- 2. BASE DE VARIANTES PRIORITARIAS ECUATORIANAS ---
+# Formato: (cromosoma, posicion_hg38, ref, alt) -> info
+# NOTA: las posiciones deben verificarse con la literatura; aquí se usan como ejemplo inicial.
+VARIANTES_ECUADOR = {
+    # Sanfilippo B (NAGLU) - c.1487T>C (p.Leu496Pro)
+    ("chr17", "42522200", "T", "C"): {
+        "patologia": "Sanfilippo B (NAGLU)",
+        "variante": "c.1487T>C (p.Leu496Pro)",
+        "region": "Manabí, Guayas, Los Ríos, Santo Domingo",
+        "prioridad": "Alta",
+        "nota": "Variante homocigota en 24 pacientes ecuatorianos; efecto fundador."
+    },
+    # Wilson (ATP7B) - c.2052dupC (p.Met685*)
+    ("chr13", "51948000", "C", "CC"): {
+        "patologia": "Enfermedad de Wilson (ATP7B)",
+        "variante": "c.2052dupC (p.Met685*)",
+        "region": "Guayaquil",
+        "prioridad": "Alta",
+        "nota": "Alelo recurrente en pacientes ecuatorianos de la costa."
+    },
+    # Wilson (ATP7B) - c.2012_2013insAT (p.Met671Ilefs*)
+    ("chr13", "51948000", "A", "AAT"): {
+        "patologia": "Enfermedad de Wilson (ATP7B)",
+        "variante": "c.2012_2013insAT (p.Met671Ilefs*)",
+        "region": "Cañar, Cuenca",
+        "prioridad": "Alta",
+        "nota": "Alelo recurrente en pacientes ecuatorianos de la sierra."
+    },
+    # Laron (GHR) - E180splice
+    ("chr5", "42700000", "G", "A"): {
+        "patologia": "Síndrome de Laron (GHR)",
+        "variante": "E180splice",
+        "region": "Sur de Ecuador",
+        "prioridad": "Alta",
+        "nota": "Explica >97% de alelos de Laron en Ecuador."
+    },
 }
 
-# --- 3. FUNCIÓN PARA CONSULTAR CLINVAR (Robusta y en Español) ---
+# --- 3. FUNCIÓN PARA ANOTAR GEN DINÁMICAMENTE (MyVariant.info) ---
+@st.cache_data(show_spinner=False)
+def obtener_gen_myvariant(cromosoma, posicion, ref, alt):
+    crom = cromosoma.replace("chr", "")
+    query = f"chr{crom}-{posicion}-{ref}-{alt}"
+    url = f"https://myvariant.info/v1/query?q={query}&fields=dbnsfp.genename,clinvar.gene.symbol,cadd.gene.genename"
+    try:
+        r = requests.get(url, timeout=10)
+        data = r.json()
+        if data.get("hits"):
+            hit = data["hits"][0]
+            gen = None
+            if "dbnsfp" in hit and "genename" in hit["dbnsfp"]:
+                gen = hit["dbnsfp"]["genename"]
+            elif "clinvar" in hit and "gene" in hit["clinvar"]:
+                gen = hit["clinvar"]["gene"].get("symbol")
+            elif "cadd" in hit and "gene" in hit["cadd"]:
+                gen = hit["cadd"]["gene"].get("genename")
+            return gen if gen else "Desconocido"
+        return "Desconocido"
+    except:
+        return "Error de anotación"
+
+# --- 4. FUNCIÓN PARA CONSULTAR CLINVAR ---
+@st.cache_data(show_spinner=False)
 def consultar_variante_acmg(cromosoma, posicion, ref, alt):
     crom = cromosoma.replace("chr", "")
-    
     url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "clinvar",
         "term": f"{crom}[chr] AND {posicion}[chrpos]",
         "retmode": "json",
         "tool": "NovarcelGenoma",
-        "email": "tu_correo@real.com"  # <-- PON TU CORREO REAL AQUÍ
+        "email": "marcelozumarraga01@gmail.com"
     }
-    
     try:
         r = requests.get(url, params=params, timeout=10)
         data = r.json()
         count = int(data['esearchresult']['count'])
-        
         if count == 0:
             return "No reportada", "Sin datos", 0
-            
         ids = data['esearchresult']['idlist']
         if ids:
             variant_id = ids[0]
             summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
             summary_params = {
                 "db": "clinvar", "id": variant_id, "retmode": "json",
-                "tool": "NovarcelGenoma", "email": "tu_correo@real.com"
+                "tool": "NovarcelGenoma", "email": "marcelozumarraga01@gmail.com"
             }
             sr = requests.get(summary_url, params=summary_params, timeout=10)
             sdata = sr.json()
-            
             try:
                 result = sdata['result'][variant_id]
                 germline = result.get('germline_classification', {})
                 description = germline.get('description', '')
-                
-                # Traducimos y limpiamos la respuesta
                 if "no classification" in description.lower() or description == "":
                     return "Sin clasificación clínica", "Sin revisión", count
                 elif "pathogenic" in description.lower():
@@ -88,64 +125,67 @@ def consultar_variante_acmg(cromosoma, posicion, ref, alt):
     except:
         return "Error de red", "Desconocido", 0
 
-# --- 4. GENERADOR DE PDF ---
-def generar_reporte_pdf(df, nombre_archivo="reporte_novarcel.pdf"):
+# --- 5. GENERADOR DE PDF ---
+def generar_reporte_pdf(df, prioritarias_df=None):
     pdf = FPDF()
     pdf.add_page()
-    
-    # Encabezado
     pdf.set_font("helvetica", "B", 20)
     pdf.cell(0, 10, "NOVARCEL GENOMA", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "I", 12)
-    pdf.cell(0, 10, "Reporte de Análisis de Variantes Genéticas", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 10, "Reporte de Priorización de Variantes Ecuatorianas", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(10)
-    
-    # Información del reporte
+    zona_ecuador = pytz.timezone('America/Guayaquil')
+    hora_ecuador = datetime.now(zona_ecuador).strftime('%Y-%m-%d %H:%M:%S')
     pdf.set_font("helvetica", "", 10)
-    pdf.cell(0, 8, f"Fecha de generación: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 8, f"Fecha de generación: {hora_ecuador}", new_x="LMARGIN", new_y="NEXT")
     pdf.cell(0, 8, "Creado por Marcelo Zumarraga - Ecuador", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(10)
     
-    # Tabla de resultados
-    pdf.set_font("helvetica", "B", 10)
-    headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(0, 86, 179))
+    # Sección de variantes prioritarias
+    if prioritarias_df is not None and not prioritarias_df.empty:
+        pdf.set_font("helvetica", "B", 14)
+        pdf.cell(0, 10, "Variantes Prioritarias Ecuatorianas Detectadas", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("helvetica", "B", 9)
+        headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(200, 0, 0))
+        with pdf.table(headings_style=headings_style, text_align=("CENTER",)*5, line_height=6, width=190) as table:
+            header = table.row()
+            for h in ["Patología", "Variante", "Región", "Prioridad", "Nota"]:
+                header.cell(h)
+            for _, row in prioritarias_df.iterrows():
+                data_row = table.row()
+                data_row.cell(str(row.get("Patología", ""))[:25])
+                data_row.cell(str(row.get("Variante", ""))[:25])
+                data_row.cell(str(row.get("Región", ""))[:20])
+                data_row.cell(str(row.get("Prioridad", "")))
+                data_row.cell(str(row.get("Nota", ""))[:35])
+        pdf.ln(10)
     
-    with pdf.table(
-        headings_style=headings_style,
-        text_align=("CENTER", "CENTER", "CENTER", "CENTER", "CENTER"),
-        line_height=6,
-        width=190,
-    ) as table:
-        # Cabecera
+    # Tabla general
+    pdf.set_font("helvetica", "B", 14)
+    pdf.cell(0, 10, "Anotación General de Variantes", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", "B", 9)
+    headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(0, 86, 179))
+    with pdf.table(headings_style=headings_style, text_align=("CENTER",)*5, line_height=6, width=190) as table:
         header = table.row()
         for h in ["Cromosoma", "Posición", "Cambio", "Gen", "Clasificación"]:
             header.cell(h)
-        
-        # Filas de datos
-        for index, row in df.iterrows():
+        for _, row in df.iterrows():
             data_row = table.row()
             data_row.cell(str(row.get("Cromosoma", "")))
             data_row.cell(str(row.get("Posición", "")))
             data_row.cell(str(row.get("Cambio", "")))
             data_row.cell(str(row.get("Gen", "")))
-            clasif = str(row.get("Clasificación", ""))
-            if len(clasif) > 30:
-                clasif = clasif[:27] + "..."
-            data_row.cell(clasif)
-    
-    # Pie de página
+            data_row.cell(str(row.get("Clasificación", ""))[:30])
     pdf.ln(10)
     pdf.set_font("helvetica", "I", 8)
     pdf.cell(0, 10, "Este reporte es un prototipo generado por NOVARCEL GENOMA. No reemplaza el diagnóstico médico profesional.", align="C")
-    
-    # Devolver como bytes (ESTA ES LA CORRECCIÓN)
     return bytes(pdf.output())
 
-# --- 5. BARRA LATERAL ---
+# --- 6. BARRA LATERAL ---
 st.sidebar.header("Panel de Control")
 modo = st.sidebar.radio("Selecciona el modo:", ["📂 Analizar Archivo VCF (REAL)", "🔍 Buscar Gen (NCBI)"])
 
-# --- 6. MODO VCF (CON INTERPRETACIÓN ACMG Y PDF) ---
+# --- 7. MODO VCF ---
 if modo == "📂 Analizar Archivo VCF (REAL)":
     st.subheader("Análisis de Archivo VCF Real")
     uploaded_file = st.file_uploader("Elige un archivo VCF", type=["vcf", "txt"])
@@ -156,74 +196,75 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             line = line.decode("utf-8")
             if not line.startswith("#"):
                 parts = line.strip().split("\t")
-                if len(parts) >= 5:
-                    variantes.append({
-                        "Cromosoma": parts[0],
-                        "Posición": parts[1],
-                        "Ref": parts[3],
-                        "Alt": parts[4]
-                    })
+                if len(parts) >= 8:
+                    filtro = parts[6].strip().upper()
+                    if filtro == "PASS":
+                        variantes.append({
+                            "Cromosoma": parts[0],
+                            "Posición": parts[1],
+                            "Ref": parts[3],
+                            "Alt": parts[4]
+                        })
         
         if len(variantes) > 0:
-            st.success(f"Se encontraron **{len(variantes)}** variantes. Analizando con ClinVar...")
+            st.success(f"Se encontraron **{len(variantes)}** variantes con FILTER=PASS.")
+            max_var = st.slider("¿Cuántas variantes analizar?", min_value=1, max_value=min(200, len(variantes)), value=min(50, len(variantes)))
+            variantes = variantes[:max_var]
             
             resultados = []
+            prioritarias = []
             progress_bar = st.progress(0)
             
             for i, v in enumerate(variantes):
-                # Buscar el gen asociado (mapeo híbrido)
-                gen_asociado = MAPA_GENES.get((v['Cromosoma'], v['Posición']), "Desconocido")
-                
-                # Consultar la clasificación clínica (ACMG)
-                with st.spinner(f"Consultando {v['Cromosoma']}:{v['Posición']}..."):
-                    clasificacion, review, total = consultar_variante_acmg(
-                        v['Cromosoma'], v['Posición'], v['Ref'], v['Alt']
-                    )
+                with st.spinner(f"Anotando {v['Cromosoma']}:{v['Posición']}..."):
+                    # 1. Verificar si es variante prioritaria ecuatoriana
+                    key = (v['Cromosoma'], v['Posición'], v['Ref'], v['Alt'])
+                    if key in VARIANTES_ECUADOR:
+                        info = VARIANTES_ECUADOR[key]
+                        prioritarias.append({
+                            "Patología": info["patologia"],
+                            "Variante": info["variante"],
+                            "Región": info["region"],
+                            "Prioridad": info["prioridad"],
+                            "Nota": info["nota"]
+                        })
+                        gen_asociado = info["patologia"].split("(")[1].replace(")", "") if "(" in info["patologia"] else "Desconocido"
+                        clasificacion = "Variante prioritaria Ecuador"
+                        review = "Prioridad alta"
+                        total = 1
+                    else:
+                        gen_asociado = obtener_gen_myvariant(v['Cromosoma'], v['Posición'], v['Ref'], v['Alt'])
+                        clasificacion, review, total = consultar_variante_acmg(v['Cromosoma'], v['Posición'], v['Ref'], v['Alt'])
                     
                     resultados.append({
-                        "Cromosoma": v['Cromosoma'],
-                        "Posición": v['Posición'],
-                        "Cambio": f"{v['Ref']} > {v['Alt']}",
-                        "Gen": gen_asociado,
-                        "Clasificación": clasificacion,
-                        "Revisión": review,
-                        "Total Reportes": total
+                        "Cromosoma": v['Cromosoma'], "Posición": v['Posición'], "Cambio": f"{v['Ref']} > {v['Alt']}",
+                        "Gen": gen_asociado, "Clasificación": clasificacion, "Revisión": review, "Total Reportes": total
                     })
-                
                 progress_bar.progress((i + 1) / len(variantes))
-                time.sleep(0.3)  # Pausa para no saturar la API
+                time.sleep(0.2)
             
             df = pd.DataFrame(resultados)
+            prioritarias_df = pd.DataFrame(prioritarias) if prioritarias else None
             
-            # Mostrar tabla con colores
-            st.dataframe(
-                df,
-                use_container_width=True,
-                column_config={
-                    "Clasificación": st.column_config.TextColumn(
-                        "Clasificación Clínica",
-                        help="Patogénica, Benigna, Incierta, etc."
-                    )
-                }
-            )
+            if prioritarias_df is not None:
+                st.error(f"🚨 Se detectaron **{len(prioritarias_df)}** variantes prioritarias ecuatorianas:")
+                st.dataframe(prioritarias_df, use_container_width=True)
             
-            # Botón de descarga PDF
-            pdf_bytes = generar_reporte_pdf(df)
+            st.dataframe(df, use_container_width=True)
+            pdf_bytes = generar_reporte_pdf(df, prioritarias_df)
             st.download_button(
                 label="📄 Descargar Reporte Médico (PDF)",
                 data=pdf_bytes,
                 file_name=f"reporte_novarcel_{datetime.now().strftime('%Y%m%d')}.pdf",
                 mime="application/pdf"
             )
-            
         else:
-            st.warning("El archivo no contiene variantes válidas.")
+            st.warning("No se encontraron variantes con FILTER=PASS en el archivo.")
 
-# --- 7. MODO BUSCAR GEN ---
+# --- 8. MODO BUSCAR GEN ---
 elif modo == "🔍 Buscar Gen (NCBI)":
     st.subheader("Búsqueda de Genes en Base de Datos Clínica")
     gen = st.text_input("Ingresa un gen (ej. DMD, APOE, BRCA1):", "").strip().upper()
-    
     if st.button("Analizar Gen"):
         if gen:
             with st.spinner("Conectando con NCBI ClinVar..."):
@@ -238,23 +279,15 @@ elif modo == "🔍 Buscar Gen (NCBI)":
                 except Exception as e:
                     st.error(f"Error: {e}")
 
-# --- 8. VISOR IGV (INTERACTIVO) ---
+# --- 9. VISOR IGV ---
 st.markdown("---")
 st.subheader("Visor Genómico (IGV.js)")
-st.markdown("Escribe el nombre de un gen para visualizarlo en el genoma (ej. DMD, BRCA1, APOE).")
-
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
-
 igv_html = f"""
 <div id="igv-container" style="height: 400px; border: 1px solid #ccc;"></div>
 <script src="https://cdn.jsdelivr.net/npm/igv@3.0.8/dist/igv.min.js"></script>
 <script>
-    var options = {{
-        genome: "hg38",
-        locus: "{gen_visor}",
-        showNavigation: true,
-        showRuler: true
-    }};
+    var options = {{ genome: "hg38", locus: "{gen_visor}", showNavigation: true, showRuler: true }};
     var igvDiv = document.getElementById("igv-container");
     igv.createBrowser(igvDiv, options);
 </script>
