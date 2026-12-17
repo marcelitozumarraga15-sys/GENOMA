@@ -7,6 +7,7 @@ import time
 import gzip
 import hashlib
 import os
+import re
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 from datetime import datetime
@@ -21,6 +22,7 @@ st.markdown("---")
 
 # --- 2. BASE DE VARIANTES PRIORITARIAS ECUATORIANAS (GRCh38) ---
 VARIANTES_ECUADOR = {
+    # Sanfilippo B (NAGLU) - c.1487T>C (p.Leu496Pro)
     ("chr17", "42543493", "T", "C"): {
         "patologia": "Sanfilippo B (NAGLU)",
         "variante": "c.1487T>C (p.Leu496Pro)",
@@ -28,6 +30,7 @@ VARIANTES_ECUADOR = {
         "prioridad": "Alta",
         "nota": "Fundador; 24 pacientes ecuatorianos homocigotos; ClinVar conflicting (mayoría Pathogenic)"
     },
+    # Wilson (ATP7B) - c.2052dupC (p.Met685*)
     ("chr13", "51958367", "C", "CC"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2052dupC (p.Met685*)",
@@ -35,6 +38,7 @@ VARIANTES_ECUADOR = {
         "prioridad": "Alta",
         "nota": "Alelo recurrente costa; ClinVar Pathogenic"
     },
+    # Wilson (ATP7B) - c.2012_2013insAT (p.Met671Ilefs*)
     ("chr13", "51960256", "A", "AAT"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2012_2013insAT (p.Met671Ilefs*)",
@@ -42,6 +46,7 @@ VARIANTES_ECUADOR = {
         "prioridad": "Alta",
         "nota": "Alelo recurrente sierra; nuevo patogénico"
     },
+    # Laron (GHR) - E180splice
     ("chr5", "42699978", "G", "A"): {
         "patologia": "Síndrome de Laron (GHR)",
         "variante": "E180splice (c.594A>G)",
@@ -64,15 +69,24 @@ MAX_LINEAS_VCF = 2_000_000
 MAX_VARIANTES_ANALIZAR = 300
 API_EMAIL = "marcelozumarraga01@gmail.com"
 
-# --- 3. ANONIMIZACIÓN Y HASH ---
+# --- 3. ANONIMIZACIÓN, HASH E INTERPRETACIÓN DE GENOTIPO ---
 def hash_archivo(contenido_bytes):
     return hashlib.sha256(contenido_bytes).hexdigest()
 
+def interpretar_gt(gt):
+    """Traduce el genotipo VCF a interpretación clínica básica."""
+    if gt in ("1/1", "1|1"):
+        return "Homocigoto (Afectado)"
+    if gt in ("0/1", "1/0", "0|1", "1|0"):
+        return "Heterocigoto (Portador)"
+    if gt in ("0/0", "0|0"):
+        return "Sin variante"
+    return "No especificado"
+
 def anonimizar_vcf(file_obj):
     """
-    Devuelve un iterador de líneas VCF sin columnas de muestra/ID de paciente.
-    Conserva solo las 8 columnas mínimas (CHROM, POS, ID, REF, ALT, QUAL, FILTER, INFO)
-    y descarta FORMAT/sample (columnas 9+).
+    Lee VCF/VCF.GZ en streaming, descarta columnas de muestra/ID de paciente
+    y conserva solo las 8 columnas base + el genotipo (GT) anonimizado.
     """
     nombre = getattr(file_obj, "name", "").lower()
     if nombre.endswith(".gz"):
@@ -87,8 +101,19 @@ def anonimizar_vcf(file_obj):
         parts = line.rstrip("\n").split("\t")
         if len(parts) < 8:
             continue
-        # Solo columnas 1-8 (índice 0-7), sin muestra
-        yield "\t".join(parts[:8])
+
+        # Extraer SOLO GT de FORMAT/MUESTRA; descartar el resto de metadatos
+        gt = "."
+        if len(parts) >= 10:
+            keys = parts[8].split(":")
+            vals = parts[9].split(":")
+            if "GT" in keys:
+                idx = keys.index("GT")
+                if idx < len(vals):
+                    gt = vals[idx]
+
+        # 8 columnas base + GT anonimizado
+        yield "\t".join(parts[:8] + [gt])
 
 # --- 4. ANOTACIÓN Y CLINVAR (CON MANEJO DE ERRORES SEGURO) ---
 @st.cache_data(show_spinner=False, max_entries=500)
@@ -106,17 +131,18 @@ def obtener_gen_myvariant(cromosoma, posicion, ref, alt):
         data = r.json()
         if data.get("hits"):
             hit = data["hits"][0]
-            for ruta in (
-                lambda h: h.get("dbnsfp", {}).get("genename"),
-                lambda h: h.get("clinvar", {}).get("gene", {}).get("symbol"),
-                lambda h: (h.get("snpeff", {}).get("ann") or [{}])[0].get("genename")
-                    if isinstance(h.get("snpeff", {}).get("ann"), list)
-                    else h.get("snpeff", {}).get("ann", {}).get("genename"),
-                lambda h: h.get("cadd", {}).get("gene", {}).get("genename"),
-            ):
-                gen = ruta(hit)
-                if gen:
-                    return gen
+            if "dbnsfp" in hit and hit["dbnsfp"].get("genename"):
+                return hit["dbnsfp"]["genename"]
+            if "clinvar" in hit and hit["clinvar"].get("gene", {}).get("symbol"):
+                return hit["clinvar"]["gene"]["symbol"]
+            if "snpeff" in hit:
+                ann = hit["snpeff"].get("ann")
+                if isinstance(ann, list) and ann and ann[0].get("genename"):
+                    return ann[0]["genename"]
+                if isinstance(ann, dict) and ann.get("genename"):
+                    return ann["genename"]
+            if "cadd" in hit and hit["cadd"].get("gene", {}).get("genename"):
+                return hit["cadd"]["gene"]["genename"]
         return "Desconocido"
     except Exception:
         return "Error de anotación"
@@ -184,7 +210,7 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
     if meta:
         pdf.cell(0, 8, f"Hash SHA-256 del VCF analizado: {meta.get('sha256', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
         pdf.cell(0, 8, f"Variantes totales PASS: {meta.get('total_pass', 'N/A')} | Analizadas: {meta.get('analizadas', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
-        pdf.cell(0, 8, "Datos clínicos de muestra: anonimizados (solo columnas 1-8)", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 8, "Datos clínicos de muestra: anonimizados (solo columnas 1-8 + GT)", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(10)
 
     if prioritarias_df is not None and not prioritarias_df.empty:
@@ -202,8 +228,8 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
                 data_row.cell(str(row.get("Variante", ""))[:22])
                 data_row.cell(str(row.get("Región", ""))[:18])
                 data_row.cell(str(row.get("Prioridad", "")))
-                data_row.cell(str(row.get("Genotipo", ""))[:8])
-                data_row.cell(str(row.get("Nota", ""))[:30])
+                data_row.cell(str(row.get("Genotipo", ""))[:18])
+                data_row.cell(str(row.get("Nota", ""))[:28])
         pdf.ln(10)
 
     pdf.set_font("helvetica", "B", 14)
@@ -221,7 +247,7 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
             data_row.cell(str(row.get("Cambio", "")))
             data_row.cell(str(row.get("Gen", "")))
             data_row.cell(str(row.get("Clasificación", ""))[:28])
-            data_row.cell(str(row.get("Genotipo", ""))[:8])
+            data_row.cell(str(row.get("Genotipo", ""))[:18])
     pdf.ln(10)
     pdf.set_font("helvetica", "I", 8)
     pdf.cell(0, 10, "Este reporte es un prototipo generado por NOVARCEL GENOMA. No reemplaza el diagnóstico médico profesional.", align="C")
@@ -237,7 +263,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
     uploaded_file = st.file_uploader("Elige un archivo VCF (.vcf, .vcf.gz, .txt)", type=["vcf", "txt", "gz"])
 
     if uploaded_file is not None:
-        # Validar tamaño
+        # Validar tamaño antes de procesar
         uploaded_file.seek(0, os.SEEK_END)
         size_mb = uploaded_file.tell() / (1024 * 1024)
         uploaded_file.seek(0)
@@ -245,15 +271,16 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             st.error(f"El archivo supera el límite de {MAX_FILE_MB} MB ({size_mb:.1f} MB).")
             st.stop()
 
-        # Hash del archivo (integridad/trazabilidad)
+        # Hash SHA-256 para integridad/trazabilidad
         raw_bytes = uploaded_file.getvalue()
         sha256 = hash_archivo(raw_bytes)
         uploaded_file.seek(0)
 
-        # Filtro temprano y anonimización (streaming)
+        # Filtro temprano por región génica + anonimización (streaming)
         variantes = []
         total_pass = 0
         total_lineas = 0
+
         for line in anonimizar_vcf(uploaded_file):
             if line.startswith("#"):
                 continue
@@ -261,28 +288,32 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             if total_lineas > MAX_LINEAS_VCF:
                 st.error("El archivo excede el número máximo de líneas permitido.")
                 st.stop()
+
             parts = line.split("\t")
             if len(parts) < 8:
                 continue
             if parts[6].strip().upper() != "PASS":
                 continue
+
             total_pass += 1
             crom = parts[0].replace("chr", "")
             try:
                 pos = int(parts[1])
             except ValueError:
                 continue
+
             if crom not in REGIONES_DIANA:
                 continue
             ini, fin = REGIONES_DIANA[crom]
             if not (ini <= pos <= fin):
                 continue
+
             variantes.append({
                 "Cromosoma": parts[0],
                 "Posición": parts[1],
                 "Ref": parts[3],
                 "Alt": parts[4],
-                "GT": "."  # Se completa si el VCF original traía GT; ver nota abajo
+                "GT": parts[8] if len(parts) > 8 else "."
             })
 
         if len(variantes) > 0:
@@ -302,6 +333,8 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             for i, v in enumerate(variantes):
                 with st.spinner(f"Anotando {v['Cromosoma']}:{v['Posición']}..."):
                     key = (v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"])
+                    gt_texto = interpretar_gt(v.get("GT", "."))
+
                     if key in VARIANTES_ECUADOR:
                         info = VARIANTES_ECUADOR[key]
                         prioritarias.append({
@@ -309,16 +342,22 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                             "Variante": info["variante"],
                             "Región": info["region"],
                             "Prioridad": info["prioridad"],
-                            "Genotipo": v.get("GT", "."),
+                            "Genotipo": gt_texto,
                             "Nota": info["nota"]
                         })
-                        gen_asociado = info["patologia"].split("(")[1].replace(")", "") if "(" in info["patologia"] else "Desconocido"
+                        gen_asociado = (
+                            info["patologia"].split("(")[1].replace(")", "")
+                            if "(" in info["patologia"] else "Desconocido"
+                        )
                         clasificacion = "Variante prioritaria Ecuador"
                         review = "Prioridad alta"
                         total = 1
                     else:
                         gen_asociado = obtener_gen_myvariant(v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"])
-                        clasificacion, review, total = consultar_variante_acmg(v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"])
+                        clasificacion, review, total = consultar_variante_acmg(
+                            v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"]
+                        )
+
                     resultados.append({
                         "Cromosoma": v["Cromosoma"],
                         "Posición": v["Posición"],
@@ -327,7 +366,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                         "Clasificación": clasificacion,
                         "Revisión": review,
                         "Total Reportes": total,
-                        "Genotipo": v.get("GT", ".")
+                        "Genotipo": gt_texto
                     })
                 progress_bar.progress((i + 1) / len(variantes))
                 time.sleep(0.15)
@@ -379,8 +418,8 @@ elif modo == "🔍 Buscar Gen (NCBI)":
 st.markdown("---")
 st.subheader("Visor Genómico (IGV.js)")
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
-# Sanitizar: solo letras, números, guion bajo y dos puntos
-import re
+
+# Sanitizar: solo letras, números, guion bajo, dos puntos y guion
 if not re.fullmatch(r"[A-Za-z0-9_:\-]{1,50}", gen_visor):
     st.warning("Locus no válido para el visor.")
     gen_visor = "DMD"
