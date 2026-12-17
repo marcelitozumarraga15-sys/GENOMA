@@ -81,12 +81,15 @@ def interpretar_gt(gt):
         return "Heterocigoto (Portador)"
     if gt in ("0/0", "0|0"):
         return "Sin variante"
+    if gt == ".":
+        return "No informado en VCF"
     return "No especificado"
 
 def anonimizar_vcf(file_obj):
     """
     Lee VCF/VCF.GZ en streaming, descarta columnas de muestra/ID de paciente
     y conserva solo las 8 columnas base + el genotipo (GT) anonimizado.
+    Solo extrae GT si el archivo realmente tiene columna FORMAT (9) y MUESTRA (10).
     """
     nombre = getattr(file_obj, "name", "").lower()
     if nombre.endswith(".gz"):
@@ -102,7 +105,7 @@ def anonimizar_vcf(file_obj):
         if len(parts) < 8:
             continue
 
-        # Extraer SOLO GT de FORMAT/MUESTRA; descartar el resto de metadatos
+        # CORRECCIÓN: solo buscar GT si existen las columnas FORMAT (9) y MUESTRA (10)
         gt = "."
         if len(parts) >= 10:
             keys = parts[8].split(":")
@@ -112,7 +115,6 @@ def anonimizar_vcf(file_obj):
                 if idx < len(vals):
                     gt = vals[idx]
 
-        # 8 columnas base + GT anonimizado
         yield "\t".join(parts[:8] + [gt])
 
 # --- 4. ANOTACIÓN Y CLINVAR (CON MANEJO DE ERRORES SEGURO) ---
