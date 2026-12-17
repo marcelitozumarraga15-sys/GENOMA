@@ -74,16 +74,16 @@ def hash_archivo(contenido_bytes):
     return hashlib.sha256(contenido_bytes).hexdigest()
 
 def interpretar_gt(gt):
-    """Traduce el genotipo VCF a interpretación clínica básica."""
+    """Traduce el genotipo VCF a interpretación clínica breve."""
     gt_limpio = gt.strip().replace("|", "/") if gt else "."
-    if gt_limpio in ("1/1",):
-        return "Homocigoto (Afectado)"
+    if gt_limpio == "1/1":
+        return "Homocigoto afectado"
     if gt_limpio in ("0/1", "1/0"):
-        return "Heterocigoto (Portador)"
-    if gt_limpio in ("0/0",):
+        return "Heterocigoto portador"
+    if gt_limpio == "0/0":
         return "Sin variante"
     if gt_limpio == ".":
-        return "No informado en VCF"
+        return "No informado"
     return "No especificado"
 
 def anonimizar_vcf(file_obj):
@@ -102,17 +102,14 @@ def anonimizar_vcf(file_obj):
         if line.startswith("#"):
             yield line.strip()
             continue
-        # CORRECCIÓN: separar por tabuladores; si no hay suficientes columnas, usar espacios
         parts = line.rstrip("\n").split("\t")
         if len(parts) < 8:
             parts = re.split(r"\s+", line.strip())
         if len(parts) < 8:
             continue
 
-        # Limpiar espacios o caracteres invisibles alrededor de cada campo
         parts = [p.strip() for p in parts]
 
-        # Solo buscar GT si existen las columnas FORMAT (9) y MUESTRA (10)
         gt = "."
         if len(parts) >= 10:
             keys = [k.strip() for k in parts[8].split(":")]
@@ -202,50 +199,65 @@ def consultar_variante_acmg(cromosoma, posicion, ref, alt):
     except Exception:
         return "Error de consulta", "Desconocido", 0
 
-# --- 5. GENERADOR DE PDF ---
+# --- 5. GENERADOR DE PDF (A4 HORIZONTAL, SIN CORTES DE TEXTO) ---
 def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
-    pdf = FPDF()
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.add_page()
     pdf.set_font("helvetica", "B", 20)
     pdf.cell(0, 10, "NOVARCEL GENOMA", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "I", 12)
     pdf.cell(0, 10, "Reporte de Priorización de Variantes Ecuatorianas", align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(10)
+    pdf.ln(5)
+
     zona_ecuador = pytz.timezone("America/Guayaquil")
     hora_ecuador = datetime.now(zona_ecuador).strftime("%Y-%m-%d %H:%M:%S")
     pdf.set_font("helvetica", "", 10)
-    pdf.cell(0, 8, f"Fecha de generación: {hora_ecuador}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 8, "Creado por Marcelo Zumarraga - Ecuador", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, f"Fecha de generación: {hora_ecuador}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, "Creado por Marcelo Zumarraga - Ecuador", new_x="LMARGIN", new_y="NEXT")
     if meta:
-        pdf.cell(0, 8, f"Hash SHA-256 del VCF analizado: {meta.get('sha256', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
-        pdf.cell(0, 8, f"Variantes totales PASS: {meta.get('total_pass', 'N/A')} | Analizadas: {meta.get('analizadas', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
-        pdf.cell(0, 8, "Datos clínicos de muestra: anonimizados (solo columnas 1-8 + GT)", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(10)
+        pdf.cell(0, 7, f"Hash SHA-256 del VCF analizado: {meta.get('sha256', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 7, f"Variantes totales PASS: {meta.get('total_pass', 'N/A')} | Analizadas: {meta.get('analizadas', 'N/A')}", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 7, "Datos clínicos de muestra: anonimizados (solo columnas 1-8 + GT)", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(8)
 
+    # --- TABLA DE PRIORITARIAS ---
     if prioritarias_df is not None and not prioritarias_df.empty:
         pdf.set_font("helvetica", "B", 14)
         pdf.cell(0, 10, "Variantes Prioritarias Ecuatorianas Detectadas", new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("helvetica", "B", 9)
         headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(200, 0, 0))
-        with pdf.table(headings_style=headings_style, text_align=("CENTER",) * 6, line_height=6, width=190) as table:
+        with pdf.table(
+            headings_style=headings_style,
+            text_align=("CENTER",) * 6,
+            line_height=6,
+            width=270,
+            col_widths=(35, 40, 45, 20, 45, 85)
+        ) as table:
             header = table.row()
             for h in ["Patología", "Variante", "Región", "Prioridad", "Genotipo", "Nota"]:
                 header.cell(h)
             for _, row in prioritarias_df.iterrows():
                 data_row = table.row()
-                data_row.cell(str(row.get("Patología", ""))[:22])
-                data_row.cell(str(row.get("Variante", ""))[:22])
-                data_row.cell(str(row.get("Región", ""))[:18])
+                data_row.cell(str(row.get("Patología", "")))
+                data_row.cell(str(row.get("Variante", "")))
+                data_row.cell(str(row.get("Región", "")))
                 data_row.cell(str(row.get("Prioridad", "")))
-                data_row.cell(str(row.get("Genotipo", ""))[:18])
-                data_row.cell(str(row.get("Nota", ""))[:28])
+                data_row.cell(str(row.get("Genotipo", "")))
+                data_row.cell(str(row.get("Nota", "")))
         pdf.ln(10)
 
+    # --- TABLA GENERAL ---
     pdf.set_font("helvetica", "B", 14)
     pdf.cell(0, 10, "Anotación General de Variantes", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "B", 9)
     headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(0, 86, 179))
-    with pdf.table(headings_style=headings_style, text_align=("CENTER",) * 6, line_height=6, width=190) as table:
+    with pdf.table(
+        headings_style=headings_style,
+        text_align=("CENTER",) * 6,
+        line_height=6,
+        width=270,
+        col_widths=(25, 30, 30, 35, 90, 60)
+    ) as table:
         header = table.row()
         for h in ["Cromosoma", "Posición", "Cambio", "Gen", "Clasificación", "Genotipo"]:
             header.cell(h)
@@ -255,9 +267,10 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
             data_row.cell(str(row.get("Posición", "")))
             data_row.cell(str(row.get("Cambio", "")))
             data_row.cell(str(row.get("Gen", "")))
-            data_row.cell(str(row.get("Clasificación", ""))[:28])
-            data_row.cell(str(row.get("Genotipo", ""))[:18])
+            data_row.cell(str(row.get("Clasificación", "")))
+            data_row.cell(str(row.get("Genotipo", "")))
     pdf.ln(10)
+
     pdf.set_font("helvetica", "I", 8)
     pdf.cell(0, 10, "Este reporte es un prototipo generado por NOVARCEL GENOMA. No reemplaza el diagnóstico médico profesional.", align="C")
     return bytes(pdf.output())
@@ -428,7 +441,6 @@ st.markdown("---")
 st.subheader("Visor Genómico (IGV.js)")
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
 
-# Sanitizar: solo letras, números, guion bajo, dos puntos y guion
 if not re.fullmatch(r"[A-Za-z0-9_:\-]{1,50}", gen_visor):
     st.warning("Locus no válido para el visor.")
     gen_visor = "DMD"
