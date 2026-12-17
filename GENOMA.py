@@ -75,13 +75,14 @@ def hash_archivo(contenido_bytes):
 
 def interpretar_gt(gt):
     """Traduce el genotipo VCF a interpretación clínica básica."""
-    if gt in ("1/1", "1|1"):
+    gt_limpio = gt.strip().replace("|", "/") if gt else "."
+    if gt_limpio in ("1/1",):
         return "Homocigoto (Afectado)"
-    if gt in ("0/1", "1/0", "0|1", "1|0"):
+    if gt_limpio in ("0/1", "1/0"):
         return "Heterocigoto (Portador)"
-    if gt in ("0/0", "0|0"):
+    if gt_limpio in ("0/0",):
         return "Sin variante"
-    if gt == ".":
+    if gt_limpio == ".":
         return "No informado en VCF"
     return "No especificado"
 
@@ -89,7 +90,7 @@ def anonimizar_vcf(file_obj):
     """
     Lee VCF/VCF.GZ en streaming, descarta columnas de muestra/ID de paciente
     y conserva solo las 8 columnas base + el genotipo (GT) anonimizado.
-    Solo extrae GT si el archivo realmente tiene columna FORMAT (9) y MUESTRA (10).
+    Tolerante a tabuladores o espacios múltiples.
     """
     nombre = getattr(file_obj, "name", "").lower()
     if nombre.endswith(".gz"):
@@ -101,15 +102,21 @@ def anonimizar_vcf(file_obj):
         if line.startswith("#"):
             yield line.strip()
             continue
+        # CORRECCIÓN: separar por tabuladores; si no hay suficientes columnas, usar espacios
         parts = line.rstrip("\n").split("\t")
+        if len(parts) < 8:
+            parts = re.split(r"\s+", line.strip())
         if len(parts) < 8:
             continue
 
-        # CORRECCIÓN: solo buscar GT si existen las columnas FORMAT (9) y MUESTRA (10)
+        # Limpiar espacios o caracteres invisibles alrededor de cada campo
+        parts = [p.strip() for p in parts]
+
+        # Solo buscar GT si existen las columnas FORMAT (9) y MUESTRA (10)
         gt = "."
         if len(parts) >= 10:
-            keys = parts[8].split(":")
-            vals = parts[9].split(":")
+            keys = [k.strip() for k in parts[8].split(":")]
+            vals = [v.strip() for v in parts[9].split(":")]
             if "GT" in keys:
                 idx = keys.index("GT")
                 if idx < len(vals):
