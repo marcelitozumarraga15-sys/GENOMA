@@ -21,7 +21,7 @@ st.warning("No sustituye el diagnóstico médico profesional. Los datos deben an
 st.markdown("---")
 
 # --- 2. BASE DE VARIANTES PRIORITARIAS ECUATORIANAS (GRCh38) ---
-# La clave usa solo cromosoma (sin "chr") y posición para tolerar cambios de formato.
+# Clave: (cromosoma sin "chr", posición)
 VARIANTES_ECUADOR = {
     ("17", "42543493"): {
         "patologia": "Sanfilippo B (NAGLU)",
@@ -61,18 +61,18 @@ VARIANTES_ECUADOR = {
     },
 }
 
-# --- 2B. REGIONES GRCh38 DE GENES DIANA (FILTRO TEMPRANO) ---
+# --- 2B. REGIONES GRCh38 DE GENES DIANA ---
 REGIONES_DIANA = {
     "5":  (42420000, 42850000),   # GHR (Laron)
     "13": (51930000, 52030000),   # ATP7B (Wilson)
     "17": (42530000, 42550000),   # NAGLU (Sanfilippo B)
 }
 
-# --- LÍMITES DE SEGURIDAD / RENDIMIENTO (MEJORADOS) ---
+# --- LÍMITES DE SEGURIDAD / RENDIMIENTO ---
 MAX_FILE_MB = 500
 MAX_LINEAS_VCF = 10_000_000
 MAX_VARIANTES_ANALIZAR = 1000
-SOLO_PASS = False  # Si False, no exige FILTER=PASS (útil para archivos de ClinVar)
+SOLO_PASS = False  # False: no exige FILTER=PASS
 API_EMAIL = "marcelozumarraga01@gmail.com"
 
 # --- 3. ANONIMIZACIÓN, HASH E INTERPRETACIÓN DE GENOTIPO ---
@@ -107,7 +107,6 @@ def anonimizar_vcf(file_obj):
             parts = re.split(r"\s+", line.strip())
         if len(parts) < 8:
             continue
-
         parts = [p.strip() for p in parts]
 
         gt = "."
@@ -122,10 +121,6 @@ def anonimizar_vcf(file_obj):
         yield "\t".join(parts[:8] + [gt])
 
 def coincide_variante_prioritaria(crom, pos, ref, alt):
-    """
-    Busca si la variante coincide con el catálogo local.
-    Tolera que REF/ALT sean cadenas largas o que el formato varíe ligeramente.
-    """
     crom_limpio = crom.replace("chr", "")
     clave = (crom_limpio, str(pos))
     if clave not in VARIANTES_ECUADOR:
@@ -136,13 +131,12 @@ def coincide_variante_prioritaria(crom, pos, ref, alt):
     ref_e = info["ref_esperado"].upper()
     alt_e = info["alt_esperado"].upper()
 
-    # Coincidencia exacta o compatible por prefijo (ej. C vs CC, A vs AAT)
     if ref_u == ref_e and (alt_u == alt_e or alt_u.startswith(alt_e) or alt_e.startswith(alt_u)):
         return info
     return None
 
-# --- 4. ANOTACIÓN Y CLINVAR (CON MANEJO DE ERRORES SEGURO) ---
-@st.cache_data(show_spinner=False, max_entries=500)
+# --- 4. ANOTACIÓN Y CLINVAR ---
+@st.cache_data(show_spinner=False, max_entries=1000)
 def obtener_gen_myvariant(cromosoma, posicion, ref, alt):
     crom = cromosoma.replace("chr", "")
     query = f"chr{crom}-{posicion}-{ref}-{alt}"
@@ -173,7 +167,7 @@ def obtener_gen_myvariant(cromosoma, posicion, ref, alt):
     except Exception:
         return "Error de anotación"
 
-@st.cache_data(show_spinner=False, max_entries=500)
+@st.cache_data(show_spinner=False, max_entries=1000)
 def consultar_variante_acmg(cromosoma, posicion, ref, alt):
     crom = cromosoma.replace("chr", "")
     url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
@@ -315,8 +309,10 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
         uploaded_file.seek(0)
 
         variantes = []
+        prioritarias_encontradas = []
         total_pass = 0
         total_lineas = 0
+        posiciones_prioritarias_vistas = set()
 
         for line in anonimizar_vcf(uploaded_file):
             if line.startswith("#"):
@@ -339,6 +335,26 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             except ValueError:
                 continue
 
+            ref = parts[3]
+            alt = parts[4]
+            gt = parts[8] if len(parts) > 8 else "."
+
+            # 1) Buscar prioritarias en TODO el archivo (sin límite de slider)
+            info_prio = coincide_variante_prioritaria(crom, pos, ref, alt)
+            if info_prio:
+                clave_prio = f"{crom}:{pos}:{ref}>{alt}"
+                if clave_prio not in posiciones_prioritarias_vistas:
+                    posiciones_prioritarias_vistas.add(clave_prio)
+                    prioritarias_encontradas.append({
+                        "Cromosoma": parts[0],
+                        "Posición": parts[1],
+                        "Ref": ref,
+                        "Alt": alt,
+                        "GT": gt,
+                        "Info": info_prio
+                    })
+
+            # 2) Guardar variantes dentro de regiones diana para análisis general
             if crom not in REGIONES_DIANA:
                 continue
             ini, fin = REGIONES_DIANA[crom]
@@ -348,41 +364,53 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             variantes.append({
                 "Cromosoma": parts[0],
                 "Posición": parts[1],
-                "Ref": parts[3],
-                "Alt": parts[4],
-                "GT": parts[8] if len(parts) > 8 else "."
+                "Ref": ref,
+                "Alt": alt,
+                "GT": gt
             })
+
+        # Mostrar prioritarias encontradas en todo el archivo
+        prioritarias_df = None
+        if prioritarias_encontradas:
+            filas_prio = []
+            for p in prioritarias_encontradas:
+                info = p["Info"]
+                gt_texto = interpretar_gt(p["GT"])
+                filas_prio.append({
+                    "Patología": info["patologia"],
+                    "Variante": info["variante"],
+                    "Región": info["region"],
+                    "Prioridad": info["prioridad"],
+                    "Genotipo": gt_texto,
+                    "Nota": info["nota"]
+                })
+            prioritarias_df = pd.DataFrame(filas_prio)
+            st.error(f"🚨 Se detectaron **{len(prioritarias_df)}** variantes prioritarias ecuatorianas en el archivo:")
+            st.dataframe(prioritarias_df, use_container_width=True)
+        else:
+            st.info("No se detectaron variantes prioritarias ecuatorianas en el archivo.")
 
         if len(variantes) > 0:
             st.success(f"Se encontraron **{len(variantes)}** variantes en genes diana (SOLO_PASS={SOLO_PASS}).")
             max_var = st.slider(
-                "¿Cuántas variantes analizar?",
+                "¿Cuántas variantes del resto analizar con APIs?",
                 min_value=1,
                 max_value=min(MAX_VARIANTES_ANALIZAR, len(variantes)),
                 value=min(100, len(variantes))
             )
-            variantes = variantes[:max_var]
+            variantes_analizar = variantes[:max_var]
 
             resultados = []
-            prioritarias = []
             progress_bar = st.progress(0)
 
-            for i, v in enumerate(variantes):
+            for i, v in enumerate(variantes_analizar):
                 with st.spinner(f"Anotando {v['Cromosoma']}:{v['Posición']}..."):
+                    gt_texto = interpretar_gt(v.get("GT", "."))
                     info_prioritaria = coincide_variante_prioritaria(
                         v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"]
                     )
-                    gt_texto = interpretar_gt(v.get("GT", "."))
 
                     if info_prioritaria:
-                        prioritarias.append({
-                            "Patología": info_prioritaria["patologia"],
-                            "Variante": info_prioritaria["variante"],
-                            "Región": info_prioritaria["region"],
-                            "Prioridad": info_prioritaria["prioridad"],
-                            "Genotipo": gt_texto,
-                            "Nota": info_prioritaria["nota"]
-                        })
                         gen_asociado = (
                             info_prioritaria["patologia"].split("(")[1].replace(")", "")
                             if "(" in info_prioritaria["patologia"] else "Desconocido"
@@ -406,24 +434,16 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                         "Total Reportes": total,
                         "Genotipo": gt_texto
                     })
-                progress_bar.progress((i + 1) / len(variantes))
-                time.sleep(0.5)  # Pausa aumentada para evitar bloqueo de NCBI
+                progress_bar.progress((i + 1) / len(variantes_analizar))
+                time.sleep(0.1)
 
             df = pd.DataFrame(resultados)
-            prioritarias_df = pd.DataFrame(prioritarias) if prioritarias else None
-
-            if prioritarias_df is not None:
-                st.error(f"🚨 Se detectaron **{len(prioritarias_df)}** variantes prioritarias ecuatorianas:")
-                st.dataframe(prioritarias_df, use_container_width=True)
-            else:
-                st.info("No se detectaron variantes prioritarias entre las analizadas en esta corrida.")
-
             st.dataframe(df, use_container_width=True)
 
             meta = {
                 "sha256": sha256,
                 "total_pass": total_pass,
-                "analizadas": len(variantes)
+                "analizadas": len(variantes_analizar)
             }
             pdf_bytes = generar_reporte_pdf(df, prioritarias_df, meta=meta)
             st.download_button(
@@ -433,7 +453,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                 mime="application/pdf"
             )
         else:
-            st.warning("No se encontraron variantes en genes diana con el filtro actual.")
+            st.warning("No se encontraron variantes dentro de las regiones diana en el archivo.")
 
 # --- 8. MODO BUSCAR GEN ---
 elif modo == "🔍 Buscar Gen (NCBI)":
