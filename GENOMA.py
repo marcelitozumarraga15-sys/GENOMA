@@ -15,7 +15,6 @@ import pytz
 
 # --- 1. CONFIGURACIÓN ---
 st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
-st.set_option("server.maxUploadSize", 500)
 st.title("ANALISIS DE GENOMA")
 st.markdown("### Herramienta De Tamizaje Para Variantes Fundadoras y Recurrentes En El Ecuador")
 st.warning("No sustituye el diagnóstico médico profesional. Los datos deben anonimizarse antes de subirse.")
