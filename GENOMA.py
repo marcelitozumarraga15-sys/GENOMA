@@ -15,6 +15,7 @@ import pytz
 
 # --- 1. CONFIGURACIÓN ---
 st.set_page_config(page_title="NOVARCEL GENOMA", page_icon="🧬", layout="wide")
+st.set_option("server.maxUploadSize", 500)
 st.title("ANALISIS DE GENOMA")
 st.markdown("### Herramienta De Tamizaje Para Variantes Fundadoras y Recurrentes En El Ecuador")
 st.warning("No sustituye el diagnóstico médico profesional. Los datos deben anonimizarse antes de subirse.")
@@ -63,10 +64,11 @@ REGIONES_DIANA = {
     "17": (42530000, 42550000),   # NAGLU (Sanfilippo B)
 }
 
-# Límites de seguridad / rendimiento
-MAX_FILE_MB = 100
-MAX_LINEAS_VCF = 2_000_000
-MAX_VARIANTES_ANALIZAR = 300
+# --- LÍMITES DE SEGURIDAD / RENDIMIENTO (MEJORADOS) ---
+MAX_FILE_MB = 500
+MAX_LINEAS_VCF = 10_000_000
+MAX_VARIANTES_ANALIZAR = 1000
+SOLO_PASS = False  # Cambiar a True si se desea exigir FILTER=PASS
 API_EMAIL = "marcelozumarraga01@gmail.com"
 
 # --- 3. ANONIMIZACIÓN, HASH E INTERPRETACIÓN DE GENOTIPO ---
@@ -314,7 +316,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             parts = line.split("\t")
             if len(parts) < 8:
                 continue
-            if parts[6].strip().upper() != "PASS":
+            if SOLO_PASS and parts[6].strip().upper() != "PASS":
                 continue
 
             total_pass += 1
@@ -344,7 +346,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                 "¿Cuántas variantes analizar?",
                 min_value=1,
                 max_value=min(MAX_VARIANTES_ANALIZAR, len(variantes)),
-                value=min(50, len(variantes))
+                value=min(100, len(variantes))
             )
             variantes = variantes[:max_var]
 
@@ -391,7 +393,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                         "Genotipo": gt_texto
                     })
                 progress_bar.progress((i + 1) / len(variantes))
-                time.sleep(0.15)
+                time.sleep(0.05)  # Pausa reducida para mayor velocidad
 
             df = pd.DataFrame(resultados)
             prioritarias_df = pd.DataFrame(prioritarias) if prioritarias else None
