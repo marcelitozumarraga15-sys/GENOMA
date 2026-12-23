@@ -21,35 +21,40 @@ st.warning("No sustituye el diagnóstico médico profesional. Los datos deben an
 st.markdown("---")
 
 # --- 2. BASE DE VARIANTES PRIORITARIAS ECUATORIANAS (GRCh38) ---
+# La clave usa solo cromosoma (sin "chr") y posición para tolerar cambios de formato.
 VARIANTES_ECUADOR = {
-    # Sanfilippo B (NAGLU) - c.1487T>C (p.Leu496Pro)
-    ("chr17", "42543493", "T", "C"): {
+    ("17", "42543493"): {
         "patologia": "Sanfilippo B (NAGLU)",
         "variante": "c.1487T>C (p.Leu496Pro)",
+        "ref_esperado": "T",
+        "alt_esperado": "C",
         "region": "Manabí, Guayas, Los Ríos, Santo Domingo",
         "prioridad": "Alta",
         "nota": "Fundador; 24 pacientes ecuatorianos homocigotos; ClinVar conflicting (mayoría Pathogenic)"
     },
-    # Wilson (ATP7B) - c.2052dupC (p.Met685*)
-    ("chr13", "51958367", "C", "CC"): {
+    ("13", "51958367"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2052dupC (p.Met685*)",
+        "ref_esperado": "C",
+        "alt_esperado": "CC",
         "region": "Guayaquil (Costa)",
         "prioridad": "Alta",
         "nota": "Alelo recurrente costa; ClinVar Pathogenic"
     },
-    # Wilson (ATP7B) - c.2012_2013insAT (p.Met671Ilefs*)
-    ("chr13", "51960256", "A", "AAT"): {
+    ("13", "51960256"): {
         "patologia": "Enfermedad de Wilson (ATP7B)",
         "variante": "c.2012_2013insAT (p.Met671Ilefs*)",
+        "ref_esperado": "A",
+        "alt_esperado": "AAT",
         "region": "Cañar, Cuenca (Sierra)",
         "prioridad": "Alta",
         "nota": "Alelo recurrente sierra; nuevo patogénico"
     },
-    # Laron (GHR) - E180splice
-    ("chr5", "42699978", "G", "A"): {
+    ("5", "42699978"): {
         "patologia": "Síndrome de Laron (GHR)",
         "variante": "E180splice (c.594A>G)",
+        "ref_esperado": "G",
+        "alt_esperado": "A",
         "region": "Loja, El Oro (Sur de Ecuador)",
         "prioridad": "Alta",
         "nota": "Fundador; >97% alelos Laron Ecuador; ClinVar Pathogenic"
@@ -67,7 +72,7 @@ REGIONES_DIANA = {
 MAX_FILE_MB = 500
 MAX_LINEAS_VCF = 10_000_000
 MAX_VARIANTES_ANALIZAR = 1000
-SOLO_PASS = False  # Cambiar a True si se desea exigir FILTER=PASS
+SOLO_PASS = False  # Si False, no exige FILTER=PASS (útil para archivos de ClinVar)
 API_EMAIL = "marcelozumarraga01@gmail.com"
 
 # --- 3. ANONIMIZACIÓN, HASH E INTERPRETACIÓN DE GENOTIPO ---
@@ -75,7 +80,6 @@ def hash_archivo(contenido_bytes):
     return hashlib.sha256(contenido_bytes).hexdigest()
 
 def interpretar_gt(gt):
-    """Traduce el genotipo VCF a interpretación clínica breve."""
     gt_limpio = gt.strip().replace("|", "/") if gt else "."
     if gt_limpio == "1/1":
         return "Homocigoto afectado"
@@ -88,11 +92,6 @@ def interpretar_gt(gt):
     return "No especificado"
 
 def anonimizar_vcf(file_obj):
-    """
-    Lee VCF/VCF.GZ en streaming, descarta columnas de muestra/ID de paciente
-    y conserva solo las 8 columnas base + el genotipo (GT) anonimizado.
-    Tolerante a tabuladores o espacios múltiples.
-    """
     nombre = getattr(file_obj, "name", "").lower()
     if nombre.endswith(".gz"):
         f = gzip.open(file_obj, "rt", encoding="utf-8", errors="ignore")
@@ -121,6 +120,26 @@ def anonimizar_vcf(file_obj):
                     gt = vals[idx]
 
         yield "\t".join(parts[:8] + [gt])
+
+def coincide_variante_prioritaria(crom, pos, ref, alt):
+    """
+    Busca si la variante coincide con el catálogo local.
+    Tolera que REF/ALT sean cadenas largas o que el formato varíe ligeramente.
+    """
+    crom_limpio = crom.replace("chr", "")
+    clave = (crom_limpio, str(pos))
+    if clave not in VARIANTES_ECUADOR:
+        return None
+    info = VARIANTES_ECUADOR[clave]
+    ref_u = ref.upper()
+    alt_u = alt.upper()
+    ref_e = info["ref_esperado"].upper()
+    alt_e = info["alt_esperado"].upper()
+
+    # Coincidencia exacta o compatible por prefijo (ej. C vs CC, A vs AAT)
+    if ref_u == ref_e and (alt_u == alt_e or alt_u.startswith(alt_e) or alt_e.startswith(alt_u)):
+        return info
+    return None
 
 # --- 4. ANOTACIÓN Y CLINVAR (CON MANEJO DE ERRORES SEGURO) ---
 @st.cache_data(show_spinner=False, max_entries=500)
@@ -200,7 +219,7 @@ def consultar_variante_acmg(cromosoma, posicion, ref, alt):
     except Exception:
         return "Error de consulta", "Desconocido", 0
 
-# --- 5. GENERADOR DE PDF (A4 HORIZONTAL, SIN CORTES DE TEXTO) ---
+# --- 5. GENERADOR DE PDF ---
 def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.add_page()
@@ -221,7 +240,6 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
         pdf.cell(0, 7, "Datos clínicos de muestra: anonimizados (solo columnas 1-8 + GT)", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(8)
 
-    # --- TABLA DE PRIORITARIAS ---
     if prioritarias_df is not None and not prioritarias_df.empty:
         pdf.set_font("helvetica", "B", 14)
         pdf.cell(0, 10, "Variantes Prioritarias Ecuatorianas Detectadas", new_x="LMARGIN", new_y="NEXT")
@@ -247,7 +265,6 @@ def generar_reporte_pdf(df, prioritarias_df=None, meta=None):
                 data_row.cell(str(row.get("Nota", "")))
         pdf.ln(10)
 
-    # --- TABLA GENERAL ---
     pdf.set_font("helvetica", "B", 14)
     pdf.cell(0, 10, "Anotación General de Variantes", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "B", 9)
@@ -286,7 +303,6 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
     uploaded_file = st.file_uploader("Elige un archivo VCF (.vcf, .vcf.gz, .txt)", type=["vcf", "txt", "gz"])
 
     if uploaded_file is not None:
-        # Validar tamaño antes de procesar
         uploaded_file.seek(0, os.SEEK_END)
         size_mb = uploaded_file.tell() / (1024 * 1024)
         uploaded_file.seek(0)
@@ -294,12 +310,10 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             st.error(f"El archivo supera el límite de {MAX_FILE_MB} MB ({size_mb:.1f} MB).")
             st.stop()
 
-        # Hash SHA-256 para integridad/trazabilidad
         raw_bytes = uploaded_file.getvalue()
         sha256 = hash_archivo(raw_bytes)
         uploaded_file.seek(0)
 
-        # Filtro temprano por región génica + anonimización (streaming)
         variantes = []
         total_pass = 0
         total_lineas = 0
@@ -340,7 +354,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             })
 
         if len(variantes) > 0:
-            st.success(f"Se encontraron **{len(variantes)}** variantes en genes diana con FILTER=PASS.")
+            st.success(f"Se encontraron **{len(variantes)}** variantes en genes diana (SOLO_PASS={SOLO_PASS}).")
             max_var = st.slider(
                 "¿Cuántas variantes analizar?",
                 min_value=1,
@@ -355,22 +369,23 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
 
             for i, v in enumerate(variantes):
                 with st.spinner(f"Anotando {v['Cromosoma']}:{v['Posición']}..."):
-                    key = (v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"])
+                    info_prioritaria = coincide_variante_prioritaria(
+                        v["Cromosoma"], v["Posición"], v["Ref"], v["Alt"]
+                    )
                     gt_texto = interpretar_gt(v.get("GT", "."))
 
-                    if key in VARIANTES_ECUADOR:
-                        info = VARIANTES_ECUADOR[key]
+                    if info_prioritaria:
                         prioritarias.append({
-                            "Patología": info["patologia"],
-                            "Variante": info["variante"],
-                            "Región": info["region"],
-                            "Prioridad": info["prioridad"],
+                            "Patología": info_prioritaria["patologia"],
+                            "Variante": info_prioritaria["variante"],
+                            "Región": info_prioritaria["region"],
+                            "Prioridad": info_prioritaria["prioridad"],
                             "Genotipo": gt_texto,
-                            "Nota": info["nota"]
+                            "Nota": info_prioritaria["nota"]
                         })
                         gen_asociado = (
-                            info["patologia"].split("(")[1].replace(")", "")
-                            if "(" in info["patologia"] else "Desconocido"
+                            info_prioritaria["patologia"].split("(")[1].replace(")", "")
+                            if "(" in info_prioritaria["patologia"] else "Desconocido"
                         )
                         clasificacion = "Variante prioritaria Ecuador"
                         review = "Prioridad alta"
@@ -392,7 +407,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                         "Genotipo": gt_texto
                     })
                 progress_bar.progress((i + 1) / len(variantes))
-                time.sleep(0.05)  # Pausa reducida para mayor velocidad
+                time.sleep(0.5)  # Pausa aumentada para evitar bloqueo de NCBI
 
             df = pd.DataFrame(resultados)
             prioritarias_df = pd.DataFrame(prioritarias) if prioritarias else None
@@ -400,6 +415,8 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
             if prioritarias_df is not None:
                 st.error(f"🚨 Se detectaron **{len(prioritarias_df)}** variantes prioritarias ecuatorianas:")
                 st.dataframe(prioritarias_df, use_container_width=True)
+            else:
+                st.info("No se detectaron variantes prioritarias entre las analizadas en esta corrida.")
 
             st.dataframe(df, use_container_width=True)
 
@@ -416,7 +433,7 @@ if modo == "📂 Analizar Archivo VCF (REAL)":
                 mime="application/pdf"
             )
         else:
-            st.warning("No se encontraron variantes en genes diana con FILTER=PASS en el archivo.")
+            st.warning("No se encontraron variantes en genes diana con el filtro actual.")
 
 # --- 8. MODO BUSCAR GEN ---
 elif modo == "🔍 Buscar Gen (NCBI)":
@@ -437,7 +454,7 @@ elif modo == "🔍 Buscar Gen (NCBI)":
                 except Exception:
                     st.error("No se pudo consultar NCBI ClinVar. Verifique conexión o intente más tarde.")
 
-# --- 9. VISOR IGV (con validación de locus para evitar inyección HTML) ---
+# --- 9. VISOR IGV ---
 st.markdown("---")
 st.subheader("Visor Genómico (IGV.js)")
 gen_visor = st.text_input("Buscar gen en el visor:", "DMD").upper()
